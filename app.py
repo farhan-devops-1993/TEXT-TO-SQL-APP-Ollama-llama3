@@ -1,67 +1,69 @@
 from dotenv import load_dotenv
-load_dotenv() ## load all the environemnt variables
+load_dotenv()
 
 import streamlit as st
 import os
 import sqlite3
+import requests
 
-import google.generativeai as genai
-## Configure Genai Key
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")  # default Ollama URL
 
-genai.configure(api_key=os.getenv("GOOGLE_API_KEY"))
+# Function to call the Ollama LLaMA 3 model
+def get_llama3_response(question, prompt):
+    full_prompt = prompt[0] + "\n\n" + question
+    payload = {
+        "model": "llama3",
+        "prompt": full_prompt,
+        "stream": False
+    }
+    response = requests.post(OLLAMA_URL, json=payload)
+    response.raise_for_status()
+    result = response.json()
+    return result['response'].strip()
 
-## Function To Load Google Gemini Model and provide queries as response
-
-def get_gemini_response(question,prompt):
-    model=genai.GenerativeModel('gemini-1.5-pro')
-    response=model.generate_content([prompt[0],question])
-    return response.text
-
-## Fucntion To retrieve query from the database
-
-def read_sql_query(sql,db):
-    conn=sqlite3.connect(db)
-    cur=conn.cursor()
-    cur.execute(sql)
-    rows=cur.fetchall()
+# Function to retrieve query from the database
+def read_sql_query(sql, db):
+    conn = sqlite3.connect(db)
+    cur = conn.cursor()
+    try:
+        cur.execute(sql)
+        rows = cur.fetchall()
+    except Exception as e:
+        rows = [("Error executing SQL:", str(e))]
     conn.commit()
     conn.close()
-    for row in rows:
-        print(row)
     return rows
 
-## Define Your Prompt
-prompt=[
+# Define your prompt
+prompt = [
     """
     You are an expert in converting English questions to SQL query!
     The SQL database has the name STUDENT and has the following columns - NAME, CLASS, 
-    SECTION \n\nFor example,\nExample 1 - How many entries of records are present?, 
-    the SQL command will be something like this SELECT COUNT(*) FROM STUDENT ;
-    \nExample 2 - Tell me all the students studying in Data Science class?, 
-    the SQL command will be something like this SELECT * FROM STUDENT 
-    where CLASS="Data Science"; 
-    also the sql code should not have ``` in beginning or end and sql word in output
+    SECTION, MARKS.
 
+    Example 1: How many entries of records are present?
+    SQL: SELECT COUNT(*) FROM STUDENT;
+
+    Example 2: Tell me all the students studying in Data Science class?
+    SQL: SELECT * FROM STUDENT WHERE CLASS="Data Science";
+
+    Only return the SQL query with no explanation or markdown formatting.
     """
-
-
 ]
 
-## Streamlit App
+# Streamlit App UI
+st.set_page_config(page_title="LLaMA 3 SQL Assistant")
+st.header("Ollama (LLaMA 3) App to Retrieve SQL Data")
 
-st.set_page_config(page_title="I can Retrieve Any SQL query")
-st.header("Gemini App To Retrieve SQL Data")
+question = st.text_input("Enter your question:", key="input")
+submit = st.button("Ask the question")
 
-question=st.text_input("Input: ",key="input")
+if submit and question:
+    with st.spinner("Generating SQL using LLaMA 3..."):
+        sql_query = get_llama3_response(question, prompt)
+        st.code(sql_query, language="sql")
+        results = read_sql_query(sql_query, "student.db")
 
-submit=st.button("Ask the question")
-
-# if submit is clicked
-if submit:
-    response=get_gemini_response(question,prompt)
-    print(response)
-    response=read_sql_query(response,"student.db")
-    st.subheader("The REsponse is")
-    for row in response:
-        print(row)
-        st.header(row)
+    st.subheader("Query Results")
+    for row in results:
+        st.write(row)
